@@ -6,6 +6,7 @@ int main(int argc, char **argv) {
   QApplication app(argc, argv);
   QCoreApplication::setOrganizationName("SmallThingz");
   QCoreApplication::setApplicationName("mydl");
+  QCoreApplication::setApplicationVersion("0.1.0");
   smallthingz::DesktopUi ui(app);
   app.setDesktopFileName("mydl");
   app.setWindowIcon(QIcon(":/mydl.svg"));
@@ -71,7 +72,7 @@ int main(int argc, char **argv) {
                  ? QLocale().formattedDataSize(raw.toLongLong(), 1)
                  : raw;
     };
-    auto done = [dir] { return QFile::exists(dir + "/done"); };
+    auto done = [dir] { return QFileInfo(dir + "/done").size() > 0; };
     bool complete = done();
     auto failure = db.value(id + "/error").toString();
     item->updateState(complete            ? "Complete"

@@ -1,6 +1,6 @@
 # mydl
 
-Rust download supervisor and streaming archive reader for Linux/Qt 6 and Android ARM64. Both frontends use the shared [SmallThingz UI](https://github.com/SmallThingz/ui/tree/mydl/apps) revision in `ui.lock`. This is an engineering preview.
+Rust download supervisor and streaming archive reader for Linux/Qt 6 and Android ARM64. Both frontends use the shared [SmallThingz UI](https://github.com/SmallThingz/ui/tree/mydl/apps) revision in `ui.lock`. The beta stays at `0.1.0`. Keep only the current data format, without migrations or backward compatibility code.
 
 ## Start a transfer
 

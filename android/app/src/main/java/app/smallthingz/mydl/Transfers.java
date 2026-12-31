@@ -182,7 +182,7 @@ public final class Transfers extends Service {
       if (state.equals("Complete")) {
         edit.remove("snapshot" + id);
       } else {
-        String amount = metadata(d, "snapshot");
+        String amount = snapshot(d);
         if (!amount.isEmpty())
           edit.putString("snapshot" + id, amount);
       }
@@ -229,13 +229,13 @@ public final class Transfers extends Service {
       throw new IOException();
     return pem;
   }
-  private static String metadata(File d, String file) {
-    try (BufferedReader reader = new BufferedReader(new FileReader(new File(d, file)))) {
+  private static String snapshot(File d) {
+    try (BufferedReader reader = new BufferedReader(new FileReader(new File(d, "snapshot")))) {
       String line = reader.readLine();
       if (line != null)
         return line.trim();
     } catch (IOException ignored) {
-      // The previous engine created an empty marker and no snapshot.
+      // A transfer can pause before its first progress update.
     }
     return "";
   }
@@ -303,14 +303,9 @@ public final class Transfers extends Service {
     }
     live.remove(id, "Pausing");
     progress(id, "Saving");
-    String bytes = metadata(d, "done");
-    if (!bytes.isEmpty()) {
-      try {
-        store.edit().putLong("bytes" + id, Long.parseLong(bytes)).apply();
-      } catch (NumberFormatException ignored) {
-        // A missing size should not prevent publishing a finished file.
-      }
-    }
+    byte[] size = java.nio.file.Files.readAllBytes(new File(d, "done").toPath());
+    long bytes = Long.parseLong(new String(size, java.nio.charset.StandardCharsets.US_ASCII));
+    store.edit().putLong("bytes" + id, bytes).apply();
     File payload = new File(d, "payload");
     String original =
         android.net.Uri.parse(store.getString(id, "")).getLastPathSegment();
