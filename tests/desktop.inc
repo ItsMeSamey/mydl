@@ -1,4 +1,10 @@
-QTimer::singleShot(220, &deck, [&] {
+if (deck.ask->isChecked() || !safeName("sample.zip") || safeName("../sample") ||
+    safeName("test.aria2") ||
+    suggestedName(QUrl("https://example.org/test"),
+                  "attachment; filename*=UTF-8''a%20b.zip") != "a b.zip")
+  return 27;
+deck.ask->setChecked(true);
+QTimer::singleShot(500, &deck, [&] {
   auto url = deck.address->text();
   auto dialog = deck.address->window();
   if (!dialog->isVisible() || dialog == &deck || !deck.start->isEnabled()) {
@@ -29,61 +35,50 @@ QTimer::singleShot(220, &deck, [&] {
   }
   button("Settings")->click();
   settle();
-  if (!settings->isVisible() || !deck.limit->isVisible()) {
+  if (!settings->isVisible() || !deck.ask->isVisible()) {
     app.exit(20);
     return;
   }
   settings->grab().save("build/desktop-settings.png");
   deck.appearance->setCurrentIndex(
       deck.appearance->findData(int(ThemeMode::Light)));
-  deck.limit->setValue(4096);
+  deck.ask->setChecked(false);
   deck.lanes->setCurrentIndex(1);
   deck.unpack->setChecked(true);
   settle();
-  if (ui.themeMode() != ThemeMode::Light ||
-      db.value("speedLimit").toInt() != 4096 ||
+  if (ui.themeMode() != ThemeMode::Light || db.value("ask").toBool() ||
       db.value("connections").toInt() != 2 || !db.value("extract").toBool() ||
       db.value("theme").toInt() != int(ThemeMode::Light)) {
     app.exit(21);
     return;
   }
   settings->grab().save("build/desktop-settings-light.png");
-  deck.limit->setValue(0);
+  deck.ask->setChecked(true);
   deck.lanes->setCurrentIndex(2);
   settings->close();
   button("New download")->click();
   settle();
   dialog->grab().save("build/desktop-new-light.png");
-  if (!button("Download settings")) {
+  if (!deck.jobLanes->isVisible()) {
     app.exit(22);
     return;
   }
-  deck.prefill("https://example.org/book.zip");
-  button("Download settings")->click();
-  settle();
-  auto overrides = deck.jobLanes->window();
-  if (QApplication::activeModalWidget() != overrides || overrides == settings ||
-      !deck.extracting() || deck.jobLanes->isVisible()) {
-    app.exit(23);
-    return;
-  }
-  deck.jobUnpack->setChecked(false);
-  deck.jobLimit->setValue(1024);
+  auto redirect = QUrl(url);
+  redirect.setPath("/redirect");
+  deck.prefill(redirect.toString());
   deck.jobLanes->setCurrentIndex(3);
   settle();
-  overrides->grab().save("build/desktop-overrides.png");
-  if (db.value("speedLimit").toInt() != 0 || db.value("connections").toInt() != 4) {
+  if (deck.filename->text() != "server-bundle.zip" ||
+      db.value("connections").toInt() != 4) {
     app.exit(25);
     return;
   }
-  overrides->close();
-  settle();
-  if (QApplication::activeModalWidget() != dialog) {
+  deck.filename->setText("../bad");
+  if (deck.start->isEnabled()) {
     app.exit(24);
     return;
   }
-  deck.prefill("https://archive.org/download/sample/collection.zip");
-  settle();
+  deck.filename->setText("collection.zip");
   dialog->grab().save("build/desktop-input-light.png");
   deck.appearance->setCurrentIndex(
       deck.appearance->findData(int(ThemeMode::Dark)));
@@ -228,12 +223,21 @@ QTimer::singleShot(220, &deck, [&] {
     settle();
     deck.address->window()->grab().save("build/desktop-narrow-options.png");
     deck.resize(size);
-    if (deck.jobLimit->value() != 0 || deck.jobLanes->currentData().toInt() != 4) {
+    if (deck.filename->text() != "server-bundle.zip" ||
+        deck.jobLanes->currentData().toInt() != 4) {
       app.exit(26);
       return;
     }
-    deck.jobUnpack->setChecked(true);
+    deck.filename->setText("renamed.zip");
     deck.start->click();
+    deck.ask->setChecked(false);
+    deck.prefill(" " + url + " ");
+    settle();
+    if (deck.address->window()->isVisible() || db.childGroups().size() != 1 ||
+        queue->topLevelItemCount() != 6) {
+      app.exit(28);
+      return;
+    }
     QTimer::singleShot(1100, &deck,
                        [&] { deck.grab().save("build/desktop.png"); });
   });
@@ -243,7 +247,9 @@ QObject::connect(watchdog, &QTimer::timeout, [&] {
   if (!running.isEmpty() || db.childGroups().isEmpty())
     return;
   auto root = base + "/" + db.childGroups().first();
-  app.exit(QFileInfo(root + "/payload/extracted/dir/data").size() == 12582912
+  app.exit(QFileInfo(root + "/payload/renamed.zip").isFile() &&
+                   QFileInfo(root + "/payload/extracted/dir/data").size() ==
+                       12582912
                ? 0
                : 4);
 });

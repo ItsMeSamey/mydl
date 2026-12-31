@@ -54,10 +54,6 @@ fn run() -> Result<()> {
         .and_then(|s| s.parse::<u8>().ok())
         .unwrap_or(4)
         .clamp(1, 16);
-    let cap = env::var("LIMIT_KIB")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(0);
     let hash = format!("{:x}", Sha256::digest(url.as_bytes()));
     let lock = File::options()
         .create(true)
@@ -84,6 +80,24 @@ fn run() -> Result<()> {
     .into_iter()
     .find(|e| lower.ends_with(&format!(".{e}")))
     .filter(|_| env::var_os("UNPACK").is_some());
+    let custom = env::var("FILENAME").ok().filter(|s| !s.is_empty());
+    if let Some(name) = &custom {
+        if name.trim() != name
+            || name.len() > 240
+            || name == "."
+            || name == ".."
+            || name.contains(['/', '\\'])
+            || name.chars().any(char::is_control)
+            || name.ends_with(".aria2")
+            || (ext.is_some() && name == "extracted")
+            || local
+            || lower.ends_with(".torrent")
+            || url.starts_with("magnet:?")
+        {
+            return Err("invalid file name".into());
+        }
+    }
+    let output = custom.or_else(|| ext.map(|suffix| format!("archive.{suffix}")));
     let fresh = fs::read_dir("payload")?.next().is_none();
     let lanes = if ext.is_some() { 1 } else { lane };
     let mut cmd = Command::new(env::var_os("ARIA").unwrap_or_else(|| "aria2c".into()));
@@ -113,7 +127,6 @@ fn run() -> Result<()> {
     ])
     .arg(format!("--max-connection-per-server={lanes}"))
     .arg(format!("--split={lanes}"))
-    .arg(format!("--max-download-limit={cap}K"))
     .arg(format!("--stop-with-process={}", std::process::id()))
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
@@ -184,8 +197,8 @@ fn run() -> Result<()> {
     if descriptor.is_none() {
         writeln!(input, "{url}")?;
     }
-    if let Some(suffix) = ext {
-        writeln!(input, "  out=archive.{suffix}")?
+    if let Some(name) = &output {
+        writeln!(input, "  out={name}")?
     }
     drop(input);
     let log = child.stdout.take().unwrap();
@@ -225,7 +238,7 @@ fn run() -> Result<()> {
             break child.wait()?;
         }
         if let Some(suffix) = ext.filter(|_| fresh && stream.is_none()) {
-            if let Ok(file) = File::open(format!("payload/archive.{suffix}")) {
+            if let Ok(file) = File::open(Path::new("payload").join(output.as_ref().unwrap())) {
                 fs::create_dir(stage)?;
                 let reader = extract::Growing(file, finished.clone());
                 stream = Some(thread::spawn(move || {
@@ -293,7 +306,7 @@ fn run() -> Result<()> {
         (torrent && !local) || url.starts_with("magnet:?"),
     )?;
     if let Some(suffix) = ext {
-        let file = || File::open(format!("payload/archive.{suffix}"));
+        let file = || File::open(Path::new("payload").join(output.as_ref().unwrap()));
         let first = match decoded {
             Some(r) => r,
             None => {

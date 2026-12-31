@@ -14,4 +14,4 @@ trap 'rm -f "$resource"' EXIT
 "$(pkg-config --variable=libexecdir Qt6Core)/rcc" "$qt/applications/mydl/mydl.qrc" -o "$resource"
 g++ -std=c++20 "${flags[@]}" -fPIC -I"$qt/include" -I"$qt/applications/mydl" \
   desktop/main.cpp "$resource" "$qt"/{controls,surfaces,pane}.cpp \
-  $(pkg-config --cflags --libs Qt6Widgets) -o "target/release/$output"
+  $(pkg-config --cflags --libs Qt6Widgets Qt6Network) -o "target/release/$output"

@@ -1,3 +1,4 @@
+#include "metadata.hpp"
 #include <QProcess>
 #include <deck.hpp>
 #include <smallthingz/desktop_ui.hpp>
@@ -32,13 +33,13 @@ int main(int argc, char **argv) {
   auto laneIndex = deck.lanes->findData(db.value("connections", 4).toInt());
   if (laneIndex >= 0)
     deck.lanes->setCurrentIndex(laneIndex);
-  deck.limit->setValue(db.value("speedLimit", 0).toInt());
+  deck.ask->setChecked(db.value("ask", false).toBool());
   deck.unpack->setChecked(db.value("extract", false).toBool());
   QObject::connect(deck.lanes, &QComboBox::currentIndexChanged, &deck, [&] {
     db.setValue("connections", deck.lanes->currentData());
   });
-  QObject::connect(deck.limit, &QSpinBox::valueChanged, &deck,
-                   [&](int n) { db.setValue("speedLimit", n); });
+  QObject::connect(deck.ask, &QCheckBox::toggled, &deck,
+                   [&](bool on) { db.setValue("ask", on); });
   QObject::connect(deck.unpack, &QCheckBox::toggled, &deck,
                    [&](bool on) { db.setValue("extract", on); });
 
@@ -48,6 +49,7 @@ int main(int argc, char **argv) {
   QObject::connect(deck.downloads, &QAbstractButton::clicked,
                    [&]() { show(base); });
   QHash<QString, QProcess *> running;
+  QHash<QString, Transfer *> transfers;
   auto add = [&](QString id, bool fresh) {
     auto link = db.value(id + "/url").toString();
     auto dir = base + "/" + id;
@@ -55,7 +57,9 @@ int main(int argc, char **argv) {
     const bool magnet = url.scheme() == "magnet";
     auto title = magnet
                      ? QUrlQuery(url).queryItemValue("dn", QUrl::FullyDecoded)
-                     : url.fileName();
+                     : db.value(id + "/name").toString();
+    if (title.isEmpty())
+      title = url.fileName();
     if (title.isEmpty())
       title = magnet ? "Magnet transfer" : url.host();
     auto item = deck.add(title,
@@ -63,6 +67,7 @@ int main(int argc, char **argv) {
                          : url.isLocalFile() ? "Local torrent"
                                              : url.host(),
                          link);
+    transfers.insert(id, item);
     auto snapshot = [dir](bool complete) {
       QFile f(dir + (complete ? "/done" : "/snapshot"));
       if (!f.open(QIODevice::ReadOnly))
@@ -81,7 +86,9 @@ int main(int argc, char **argv) {
                       complete ? "Clear" : "Resume", snapshot(complete));
     item->dismiss = [&, id, item] {
       if (!running.contains(id)) {
+        transfers.remove(id);
         db.remove(id);
+        db.sync();
         deck.remove(item);
       }
     };
@@ -113,7 +120,11 @@ int main(int argc, char **argv) {
           p->setWorkingDirectory(dir);
           auto env = QProcessEnvironment::systemEnvironment();
           env.insert("LANES", db.value(id + "/lanes").toString());
-          env.insert("LIMIT_KIB", db.value(id + "/limit").toString());
+          const auto name = db.value(id + "/name").toString();
+          if (safeName(name))
+            env.insert("FILENAME", name);
+          else
+            env.remove("FILENAME");
           if (db.value(id + "/unpack").toBool())
             env.insert("UNPACK", "1");
           else
@@ -169,10 +180,25 @@ int main(int argc, char **argv) {
   for (auto id : ids)
     if (QUuid(id).isNull() == false)
       add(id, false);
-  QObject::connect(deck.start, &QAbstractButton::clicked, [&]() {
-    auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    auto url = deck.address->text().trimmed();
+  auto submit = [&](QString url, QString name, int threads, bool manual) {
     url.replace(0, url.indexOf(':'), QUrl(url).scheme());
+    QLockFile lock(base + "/.queue.lock");
+    if (!lock.tryLock(500)) {
+      deck.error("Cannot update the queue. Try again.");
+      return;
+    }
+    db.sync();
+    for (const auto &id : db.childGroups()) {
+      if (!QUuid(id).isNull() && db.value(id + "/url").toString() == url) {
+        if (!transfers.contains(id))
+          add(id, false);
+        deck.reveal(transfers.value(id));
+        if (manual)
+          deck.submitted();
+        return;
+      }
+    }
+    auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (url.startsWith("file:")) {
       auto path = QUrl(url).toLocalFile();
       auto dir = base + "/" + id;
@@ -186,13 +212,44 @@ int main(int argc, char **argv) {
     }
     db.setValue(id + "/created", QDateTime::currentMSecsSinceEpoch());
     db.setValue(id + "/url", url);
-    db.setValue(id + "/lanes", deck.extracting() ? 1 : deck.jobLanes->currentData().toInt());
-    db.setValue(id + "/limit", deck.jobLimit->value());
-    db.setValue(id + "/unpack", deck.extracting());
+    db.setValue(id + "/lanes", threads);
+    db.setValue(id + "/name", name);
+    db.setValue(id + "/unpack", deck.unpack->isChecked());
     db.sync();
     deck.resetFilter();
     add(id, true);
-    deck.submitted();
+    if (manual)
+      deck.submitted();
+  };
+  QNetworkAccessManager network;
+  QTimer debounce;
+  debounce.setSingleShot(true);
+  QPointer<QNetworkReply> pending;
+  int revision = 0;
+  deck.safeName = safeName;
+  deck.lookup = [&](QUrl url) {
+    ++revision;
+    debounce.stop();
+    if (pending)
+      pending->abort();
+    if (url.isValid())
+      debounce.start(180);
+  };
+  QObject::connect(&debounce, &QTimer::timeout, &deck, [&] {
+    pending = fetchName(network, QUrl(deck.address->text().trimmed()),
+                        [&, token = revision](QString name) {
+                          if (token == revision)
+                            deck.resolved(name);
+                        });
+  });
+  deck.incoming = [&](QString url) {
+    fetchName(network, QUrl(url), [&, url](QString name) {
+      submit(url, name, deck.lanes->currentData().toInt(), false);
+    });
+  };
+  QObject::connect(deck.start, &QAbstractButton::clicked, &deck, [&] {
+    submit(deck.address->text().trimmed(), deck.filename->text(),
+           deck.jobLanes->currentData().toInt(), true);
   });
   if (argc > 1) {
     auto v = QString::fromLocal8Bit(argv[1]);

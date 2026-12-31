@@ -83,7 +83,7 @@ public final class Transfers extends Service {
       return;
     File staging = dir(c, id);
     SharedPreferences.Editor edit = c.getSharedPreferences("transfers", 0).edit();
-    for (String key : new String[]{"", "state", "snapshot", "bytes", "published", "lanes", "cap", "unpack"})
+    for (String key : new String[]{"", "state", "snapshot", "bytes", "published", "lanes", "filename", "unpack"})
       edit.remove(key + id);
     edit.apply();
     CompletableFuture.runAsync(() -> deleteTree(staging));
@@ -251,7 +251,6 @@ public final class Transfers extends Service {
       env.put("HOME", d.getAbsolutePath());
       env.put("ARIA", bin + "/libaria.so");
       env.put("LANES", "" + store.getInt("lanes" + id, 4));
-      env.put("LIMIT_KIB", "" + store.getInt("cap" + id, 0));
       if (store.getBoolean("unpack" + id, false))
         env.put("UNPACK", "1");
       String source = store.getString(id, "");
@@ -307,23 +306,11 @@ public final class Transfers extends Service {
     long bytes = Long.parseLong(new String(size, java.nio.charset.StandardCharsets.US_ASCII));
     store.edit().putLong("bytes" + id, bytes).apply();
     File payload = new File(d, "payload");
-    String original =
-        android.net.Uri.parse(store.getString(id, "")).getLastPathSegment();
-    if (original != null &&
-        original.matches("[a-zA-Z0-9_-][a-zA-Z0-9._ -]{0,160}")) {
-      File[] parts = payload.listFiles();
-      if (parts != null)
-        for (File part : parts)
-          if (part.isFile() && part.getName().startsWith("archive.") &&
-              original.toLowerCase(Locale.ROOT)
-                  .endsWith(part.getName().substring(7)) &&
-              store.getBoolean("unpack" + id, false)) {
-            File target = new File(payload, original);
-            if (!target.exists())
-              part.renameTo(target);
-          }
-    }
-    android.net.Uri published = publish(payload, "Download/mydl/");
+    String name = DownloadName.clean(store.getString("filename" + id, null));
+    boolean unpack = store.getBoolean("unpack" + id, false);
+    if (name == null && unpack)
+      name = DownloadName.clean(android.net.Uri.parse(store.getString(id, "")).getLastPathSegment());
+    android.net.Uri published = publish(payload, "Download/mydl/", name, unpack);
     if (published != null)
       store.edit().putString("published" + id, published.toString()).apply();
     new File(d, "source.torrent").delete();
@@ -335,7 +322,7 @@ public final class Transfers extends Service {
     d.delete();
     return "Complete";
   }
-  private android.net.Uri publish(File file, String path) throws IOException {
+  private android.net.Uri publish(File file, String path, String name, boolean unpack) throws IOException {
     if (java.nio.file.Files.isSymbolicLink(file.toPath()))
       throw new IOException();
     if (file.isDirectory()) {
@@ -343,14 +330,19 @@ public final class Transfers extends Service {
       if (children == null)
         throw new IOException();
       android.net.Uri result = null;
-      for (File child : children)
-        result = publish(child, path + (child.isDirectory() ? child.getName() + "/" : ""));
+      for (File child : children) {
+        // Only name the direct payload, never a torrent tree or extracted files.
+        boolean target = unpack ? child.getName().startsWith("archive.") : children.length == 1;
+        result = publish(child, path + (child.isDirectory() ? child.getName() + "/" : ""),
+                         target && child.isFile() ? name : null, false);
+      }
       file.delete();
       // Multi-file jobs should open Downloads instead of an arbitrary part.
       return children.length == 1 ? result : null;
     }
     ContentValues v = new ContentValues();
-    v.put("_display_name", file.getName());
+    // A new MediaStore row reserves a unique path even when the name already exists.
+    v.put("_display_name", name != null ? name : file.getName());
     v.put("relative_path", path);
     v.put("is_pending", 1);
     ContentResolver r = getContentResolver();

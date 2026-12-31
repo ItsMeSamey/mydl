@@ -18,7 +18,7 @@ public final class Main extends Activity implements Deck.Actions {
   public Preferences preferences() {
     SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
     return new Preferences(
-        new DownloadDefaults(p.getInt("connections", 4), p.getInt("limit", 0),
+        new DownloadDefaults(p.getInt("connections", 4), p.getBoolean("ask", false),
                              p.getBoolean("extract", false)),
         p.getString("theme", "System"), p.getBoolean("activeFirst", false));
   }
@@ -30,7 +30,7 @@ public final class Main extends Activity implements Deck.Actions {
         .putString("theme", value.getAppearance())
         .putBoolean("activeFirst", value.getActiveFirst())
         .putInt("connections", defaults.getLanes())
-        .putInt("limit", defaults.getLimit())
+        .putBoolean("ask", defaults.getAsk())
         .putBoolean("extract", defaults.getExtract())
         .apply();
     if (refreshTheme)
@@ -61,6 +61,7 @@ public final class Main extends Activity implements Deck.Actions {
   protected void onDestroy() {
     if (deck != null) deck.dispose();
     metadata.shutdownNow();
+    lookups.shutdownNow();
     super.onDestroy();
   }
   private String displayName(Uri uri) {
@@ -294,15 +295,45 @@ public final class Main extends Activity implements Deck.Actions {
         startActivity(files);
     }
   }
-  public void begin(String link, int lanes, int cap, boolean unpack) {
+  private final java.util.concurrent.ExecutorService lookups =
+      java.util.concurrent.Executors.newFixedThreadPool(2);
+  private java.util.concurrent.Future<?> lookup;
+  @Override
+  public void fetchName(String link, java.util.function.Consumer<String> callback) {
+    if (lookup != null)
+      lookup.cancel(true);
+    lookup = lookups.submit(() -> {
+      String name = DownloadName.fetch(link);
+      runOnUiThread(() -> {
+        if (!isDestroyed() && !isFinishing())
+          callback.accept(name);
+      });
+    });
+  }
+  @Override
+  public void begin(String link, int lanes, String filename) {
+    link = link.trim();
     if (link.startsWith("content://") &&
         !link.equals(getIntent().getDataString()))
       return;
-    String id = "job" + System.currentTimeMillis();
+    for (Map.Entry<String, ?> entry : store.getAll().entrySet())
+      if (entry.getKey().startsWith("job") && link.equals(entry.getValue())) {
+        render();
+        return;
+      }
+    long now = System.currentTimeMillis();
+    while (store.contains("job" + now))
+      now++;
+    String id = "job" + now;
+    Uri uri = Uri.parse(link);
+    boolean unpack = preferences().getDefaults().getExtract() &&
+        !"magnet".equals(uri.getScheme()) && !"content".equals(uri.getScheme()) &&
+        uri.getEncodedPath() != null &&
+        uri.getEncodedPath().matches("(?i).*\\.(zip|tar|gz|xz|bz2|zst|tgz|txz|tbz2|tzst)");
     store.edit()
         .putString(id, link)
-        .putInt("lanes" + id, lanes)
-        .putInt("cap" + id, cap)
+        .putInt("lanes" + id, unpack ? 1 : lanes)
+        .putString("filename" + id, DownloadName.clean(filename))
         .putBoolean("unpack" + id, unpack)
         .apply();
     start(id);
@@ -320,7 +351,7 @@ public final class Main extends Activity implements Deck.Actions {
     Collections.sort(ids, Collections.reverseOrder());
     for (String id : ids) {
       Uri uri = Uri.parse(store.getString(id, ""));
-      String title = displayName(uri);
+      String title = store.getString("filename" + id, displayName(uri));
       boolean active = Transfers.pending.contains(id);
       String state = Transfers.live.getOrDefault(
           id, store.getString("state" + id, "Paused"));
@@ -338,7 +369,7 @@ public final class Main extends Activity implements Deck.Actions {
       jobs.add(new Deck.Job(id, title == null ? "Download" : title, source, !"content".equals(uri.getScheme()), state,
                             active ? "" : Transfers.detail(store, id), action,
                             done && Transfers.canOpen(store, id),
-                            store.getInt("lanes" + id, 4), store.getInt("cap" + id, 0),
+                            store.getInt("lanes" + id, 4),
                             store.getBoolean("unpack" + id, false),
                             done ? publishedPath(id) : "", () -> {
         if (active)
