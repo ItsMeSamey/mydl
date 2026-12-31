@@ -4,7 +4,6 @@ import android.app.*;
 import android.content.*;
 import android.net.Uri;
 import android.os.Bundle;
-import java.io.*;
 import java.util.*;
 import smallthingz.ui.mydl.Deck;
 
@@ -12,7 +11,11 @@ public final class Main extends Activity implements Deck.Actions {
   private Deck deck;
   private SharedPreferences store;
   private final SharedPreferences.OnSharedPreferenceChangeListener refresh =
-      (s, k) -> render();
+      (s, k) -> {
+        if (k == null || k.startsWith("job") || k.startsWith("state") ||
+            k.startsWith("bytes") || k.startsWith("snapshot"))
+          render();
+      };
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
@@ -22,11 +25,11 @@ public final class Main extends Activity implements Deck.Actions {
     if (state == null)
       receive(getIntent());
     else
-      deck.link(state.getString("draft", ""));
+      deck.restore(state);
   }
   @Override
   public void onSaveInstanceState(Bundle s) {
-    s.putString("draft", deck.draft());
+    deck.save(s);
     super.onSaveInstanceState(s);
   }
   @Override
@@ -46,16 +49,27 @@ public final class Main extends Activity implements Deck.Actions {
       deck.link(data.getDataString());
       return;
     }
-    String text = Intent.ACTION_SEND.equals(data.getAction())
-                      ? data.getStringExtra(Intent.EXTRA_TEXT)
-                      : data.getDataString();
+    String link = findLink(Intent.ACTION_SEND.equals(data.getAction())
+                               ? data.getCharSequenceExtra(Intent.EXTRA_TEXT)
+                               : data.getDataString());
+    if (link != null)
+      deck.link(link);
+  }
+  private String findLink(CharSequence text) {
     if (text == null || text.length() > 16384)
-      return;
-    for (String part : text.split("\\s+"))
-      if (part.matches("(https?://|davs?://|ftp://|magnet:[?])\\S+")) {
-        deck.link(part);
-        break;
-      }
+      return null;
+    for (String part : text.toString().split("\\s+"))
+      if (part.matches("(https?://|davs?://|ftp://|magnet:[?])\\S+"))
+        return part;
+    return null;
+  }
+  @Override
+  public String clipboardLink() {
+    ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+    if (clip == null || clip.getItemCount() == 0)
+      return null;
+    ClipData.Item item = clip.getItemAt(0);
+    return findLink(item.getUri() == null ? item.getText() : item.getUri().toString());
   }
   @Override
   public void onStart() {
@@ -71,7 +85,15 @@ public final class Main extends Activity implements Deck.Actions {
     super.onStop();
   }
   public void folder() {
-    startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+    try {
+      startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+    } catch (ActivityNotFoundException unavailable) {
+      Intent files = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                         .addCategory(Intent.CATEGORY_OPENABLE)
+                         .setType("*/*");
+      if (files.resolveActivity(getPackageManager()) != null)
+        startActivity(files);
+    }
   }
   public void begin(String link, int lanes, int cap, boolean unpack) {
     if (link.startsWith("content://") &&
@@ -91,14 +113,12 @@ public final class Main extends Activity implements Deck.Actions {
         new Intent(this, Transfers.class).putExtra("id", id));
   }
   void render() {
-    deck.clear();
+    ArrayList<Deck.Job> jobs = new ArrayList<>();
     ArrayList<String> ids = new ArrayList<>();
     for (String id : store.getAll().keySet())
       if (id.startsWith("job"))
         ids.add(id);
     Collections.sort(ids, Collections.reverseOrder());
-    if (ids.isEmpty())
-      deck.empty();
     for (String id : ids) {
       Uri uri = Uri.parse(store.getString(id, ""));
       String title = "magnet".equals(uri.getScheme())
@@ -114,24 +134,25 @@ public final class Main extends Activity implements Deck.Actions {
       boolean done = state.equals("Complete");
       if (!active && !done && !state.startsWith("Stopped"))
         state = "Paused";
-      deck.job(title, state,
-               done     ? "Clear"
-               : active ? "Pause"
-                        : "Resume",
-               () -> {
-                 if (done) {
-                   store.edit()
-                       .remove(id)
-                       .remove("state" + id)
-                       .remove("lanes" + id)
-                       .remove("cap" + id)
-                       .remove("unpack" + id)
-                       .apply();
-                 } else if (active)
-                   Transfers.pause(this, id);
-                 else
-                   start(id);
-               });
+      String source = uri.getHost();
+      if (source == null || source.equals(title) || "content".equals(uri.getScheme()))
+        source = "";
+      boolean failed = state.startsWith("Stopped") && !state.equals("Stopped · paused");
+      Deck.Action action = done ? Deck.Action.Clear
+          : active ? (state.equals("Saving") || state.equals("Pausing")
+                          ? Deck.Action.Wait : Deck.Action.Pause)
+          : failed ? Deck.Action.Retry : Deck.Action.Resume;
+      jobs.add(new Deck.Job(id, title == null ? "Download" : title, source, state,
+                            active ? "" : Transfers.detail(store, id), action,
+                            done && Transfers.canOpen(store, id), () -> {
+        if (active)
+          Transfers.pause(this, id);
+        else if (!done)
+          start(id);
+        else if (!Transfers.open(this, id))
+          folder();
+      }, () -> Transfers.discard(this, id)));
     }
+    deck.submit(jobs);
   }
 }

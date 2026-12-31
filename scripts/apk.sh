@@ -1,25 +1,21 @@
 #!/bin/bash
-set -eu
+set -euo pipefail
 : "${ANDROID_HOME:?}" "${UI_DIR:?}" "${JAVA_HOME:?}"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/37.0.0:$PATH"
-platform="$ANDROID_HOME/platforms/android-37.0/android.jar"
-src=android/app/src/main
-work=$(mktemp -d "$PWD/build/apk.XXXXXX")
-trap 'rm -rf "$work"' EXIT
-mkdir -p "$work"/{classes,dex}
-javac -source 17 -target 17 -classpath "$platform" -d "$work/classes" "$src"/java/app/smallthingz/mydl/*.java "$UI_DIR"/applications/mydl/src/main/java/smallthingz/ui/mydl/*.java
-jar cf "$work/app.jar" -C "$work/classes" .
-d8 --release --min-api 29 --lib "$platform" --output "$work/dex" "$work/app.jar"
-aapt2 link -o "$work/res.apk" -I "$platform" --manifest "$src/AndroidManifest.xml"
-python3 - "$work" <<'PY'
-import zipfile,sys
-w=sys.argv[1]
-with zipfile.ZipFile(w+'/res.apk','a',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
- z.write(w+'/dex/classes.dex','classes.dex')
- z.write('build/native/libaria.so','lib/arm64-v8a/libaria.so')
- z.write('target/aarch64-linux-android/release/mydl','lib/arm64-v8a/libmydl.so')
-PY
-zipalign -f 4 "$work/res.apk" "$work/align.apk"
-apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out build/mydl.apk "$work/align.apk"
+# AGP compiles the pinned shared UI project and its resource generators.
+# Package only our ARM executables and let R8 discard unused adapters.
+libs=build/jni/arm64-v8a
+mkdir -p "$libs"
+install -m 755 build/native/libaria.so "$libs/libaria.so"
+install -m 755 target/aarch64-linux-android/release/mydl "$libs/libmydl.so"
+(cd android && ./gradlew "$@" :app:assembleRelease)
+unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
+if [[ -n "${MYDL_KEYSTORE:-}" ]]; then
+    apksigner sign --ks "$MYDL_KEYSTORE" --out build/mydl.apk "$unsigned"
+else
+    echo "Test build · signing with local Android debug key" >&2
+    apksigner sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out build/mydl.apk "$unsigned"
+fi
 apksigner verify build/mydl.apk
+zipalign -c -P 16 4 build/mydl.apk
 du -h build/mydl.apk

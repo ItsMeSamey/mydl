@@ -9,6 +9,7 @@ if ! test -e "$UI_DIR"; then
     git -C "$UI_DIR" checkout --detach "$(cat ui.lock)"
 fi
 test "$(git -C "$UI_DIR" rev-parse HEAD)" = "$(cat ui.lock)" || { echo "Shared UI revision mismatch"; exit 1; }
+export UI_DIR="$(cd "$UI_DIR" && pwd)"
 case "${1:-desktop}" in
  desktop) bash scripts/desktop.sh ;;
  android)

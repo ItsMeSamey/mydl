@@ -8,7 +8,7 @@ Paste an HTTP, HTTPS, FTP, DAV(S) file URL or magnet. Choose 1–16 connections 
 
 On Android, use Share or choose mydl as the download manager in Control. A link opens for review. Tap Start to accept it. Files publish through MediaStore under Downloads/mydl. A foreground data-sync service serializes queued jobs. The UI observes progress in memory. After a process restart, resume interrupted jobs manually. Android system timeouts and background restrictions apply.
 
-On Linux, run `target/release/mydl-desktop`. Ctrl+L focuses the address field. Enter starts a job. Show files opens its payload folder in Downloads/mydl. Keep the Rust executable beside the desktop executable. Local torrent paths, file URLs and magnet links can be passed on the command line. For desktop menu integration, install both executables on PATH and copy desktop/mydl.desktop to ~/.local/share/applications.
+On Linux, run `target/release/mydl-desktop`. Ctrl+L focuses the address field. Enter starts a job. Show files opens its payload folder in Downloads/mydl. Keep the Rust executable beside the desktop executable. Local torrent paths, file URLs and magnet links can be passed on the command line. After a desktop build, run `bash scripts/install-desktop.sh` to install both executables, the launcher and the gradient icon under `~/.local`. Keep the same UI_DIR setting for both steps.
 
 ## Transfer behavior
 
@@ -20,9 +20,9 @@ On Linux, run `target/release/mydl-desktop`. Ctrl+L focuses the address field. E
 
 ## Build and test
 
-Use a Linux x86-64 host, current stable Rust, C++20, pkg-config, Qt 6 Widgets, Git and aria2. `./build.sh desktop` produces the desktop frontend and Rust executable. Set UI_DIR to an existing checkout at the pinned revision for offline UI builds.
+Use a Linux x86-64 host, current stable Rust, C++20, pkg-config, Qt 6 Widgets, Qt resource compiler, Qt SVG plugin, Python 3, Git and aria2. `./build.sh desktop` produces the desktop frontend and Rust executable. Set UI_DIR to an existing checkout at the pinned revision for offline UI builds.
 
-For Android install Rust target aarch64-linux-android, JDK 21, Android SDK platform android-37.0, build tools 37.0.0 and NDK 29. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Native compilation also needs curl, tar, perl, make, Python 3 and pkg-config. `./build.sh android` builds pinned aria2 and OpenSSL sources, then packages build/mydl.apk using the local Android debug keystore. Use an existing ~/.android/debug.keystore. This APK is for testing. Never distribute it as a production-signed update.
+For Android install Rust target aarch64-linux-android, JDK 21, Android SDK platform android-37.0, build tools 37.0.0 and NDK 29. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Native compilation also needs curl, tar, perl, make, Python 3 and pkg-config. `./build.sh android` builds pinned aria2 and OpenSSL sources, then uses the Gradle wrapper and R8 to package the shared UI and native binaries into build/mydl.apk using the local Android debug keystore. Use an existing ~/.android/debug.keystore. This default APK is for testing. Set MYDL_KEYSTORE to a release keystore path for interactive signing. Android updates require the original signing identity.
 
 Run the following from the project root after a desktop build with Python 3 and zstd installed.
 

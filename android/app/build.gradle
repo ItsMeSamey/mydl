@@ -1,0 +1,24 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'app.smallthingz.mydl'
+    compileSdk = 37
+    buildToolsVersion = '37.0.0'
+    defaultConfig {
+        applicationId 'app.smallthingz.mydl'
+        minSdk = 29
+        targetSdk = 37
+        versionCode 2
+        versionName '0.2'
+    }
+    sourceSets.main.jniLibs.srcDir('../../build/jni')
+    packaging.jniLibs { useLegacyPackaging = true }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+}
+dependencies { implementation project(':native-ui') }

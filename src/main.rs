@@ -171,6 +171,13 @@ fn run() -> Result<()> {
     if cfg!(target_os = "android") {
         cmd.args(["--enable-dht6=false", "--bt-max-peers=24"]);
     }
+    let stage = Path::new("unpacking");
+    if stage.exists() {
+        fs::remove_dir_all(stage)?
+    }
+    if Path::new("pause").exists() {
+        return Err("paused".into());
+    }
     report("Connecting");
     let mut child = cmd.spawn()?;
     let mut input = child.stdin.take().unwrap();
@@ -184,34 +191,38 @@ fn run() -> Result<()> {
     let log = child.stdout.take().unwrap();
     let status = thread::spawn(move || {
         let mut last = String::new();
+        let mut snapshot = String::new();
         for line in io::BufReader::new(log).split(b'\n').map_while(|r| r.ok()) {
             let text = String::from_utf8_lossy(&line);
             if let Some(start) = text.rfind("[#") {
                 if let Some(end) = text[start..].find(']') {
-                    let msg = &text[start..=start + end];
-                    if msg != last {
-                        report(&readable(msg));
-                        last = msg.to_owned();
+                    let msg = readable(&text[start..=start + end]);
+                    if !msg.is_empty() && msg != last {
+                        let amount = msg.split('·').next().unwrap_or_default().trim();
+                        if amount.contains('/') && !amount.ends_with("/s") {
+                            snapshot = amount.to_owned();
+                        }
+                        report(&msg);
+                        last = msg;
                     }
                 }
             }
         }
+        snapshot
     });
     let finished = Arc::new(AtomicBool::new(false));
     let mut stream = None;
-    let stage = Path::new("unpacking");
-    if stage.exists() {
-        fs::remove_dir_all(stage)?
-    }
+    let mut interrupted = false;
     let result = loop {
+        if let Some(code) = child.try_wait()? {
+            break code;
+        }
         if Path::new("pause").exists() {
+            interrupted = true;
             unsafe {
                 libc::kill(child.id() as i32, libc::SIGTERM);
             }
             break child.wait()?;
-        }
-        if let Some(code) = child.try_wait()? {
-            break code;
         }
         if let Some(suffix) = ext.filter(|_| fresh && stream.is_none()) {
             if let Ok(file) = File::open(format!("payload/archive.{suffix}")) {
@@ -225,14 +236,20 @@ fn run() -> Result<()> {
         thread::sleep(Duration::from_millis(350));
     };
     finished.store(true, Ordering::Release);
-    let _ = status.join();
+    let snapshot = status.join().unwrap_or_default();
     let decoded = stream.map(|h| h.join().unwrap_or_else(|_| Err("extractor stopped".into())));
-    let interrupted = Path::new("pause").exists()
-        && (!torrent
-            || fs::read_dir("payload")?
-                .filter_map(|r| r.ok())
-                .any(|r| r.path().extension().is_some_and(|e| e == "aria2")));
-    if !result.success() || interrupted {
+    // A torrent can finish its final piece before it stops announcing.
+    // Preserve completed jobs when pause arrives during that window.
+    if !result.success()
+        || (interrupted
+            && (!torrent
+                || fs::read_dir("payload")?
+                    .filter_map(|r| r.ok())
+                    .any(|r| r.path().extension().is_some_and(|e| e == "aria2"))))
+    {
+        if !snapshot.is_empty() {
+            let _ = fs::write("snapshot", snapshot);
+        }
         if stage.exists() {
             fs::remove_dir_all(stage)?
         }
@@ -242,17 +259,39 @@ fn run() -> Result<()> {
         let message = match result.code() {
             Some(2) => "connection timed out",
             Some(3) => "file unavailable",
-            Some(6) => "network error",
+            Some(4) => "too many missing files",
+            Some(5) => "connection too slow",
+            Some(6) => "check your network or proxy",
             Some(7) => "unfinished transfer",
+            Some(8) => "server does not support resume",
             Some(9) => "storage full",
+            Some(10) => "invalid piece size",
+            Some(11) => "already downloading",
+            Some(12) => "torrent already downloading",
             Some(13) => "destination exists",
-            Some(19) => "authentication required",
-            Some(24) => "access denied",
+            Some(14) => "cannot rename download",
+            Some(15..=18) => "check destination permissions and space",
+            Some(19) => "cannot find server · check the address",
+            Some(20) => "invalid Metalink document",
+            Some(21) => "FTP request failed",
+            Some(22) => "invalid server response",
+            Some(23) => "too many redirects",
+            Some(24) => "authentication required",
+            Some(25) => "invalid torrent metadata",
+            Some(26) => "invalid torrent file",
+            Some(27) => "invalid magnet link",
+            Some(28) => "invalid download options",
+            Some(29) => "server temporarily unavailable",
+            Some(30) => "invalid RPC request",
             Some(32) => "checksum mismatch",
             _ => return Err(format!("transfer error {}", result.code().unwrap_or(-1)).into()),
         };
         return Err(message.into());
     }
+    let bytes = payload_size(
+        Path::new("payload"),
+        (torrent && !local) || url.starts_with("magnet:?"),
+    )?;
     if let Some(suffix) = ext {
         let file = || File::open(format!("payload/archive.{suffix}"));
         let first = match decoded {
@@ -275,11 +314,45 @@ fn run() -> Result<()> {
         }
         fs::rename(stage, "payload/extracted")?;
     }
-    fs::write("done", "")?;
+    fs::write("done.tmp", bytes.to_string())?;
+    fs::rename("done.tmp", "done")?;
+    let _ = fs::remove_file("snapshot");
     Ok(())
 }
 
+fn payload_size(dir: &Path, skip_descriptor: bool) -> io::Result<u64> {
+    let mut bytes = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            bytes += payload_size(&entry.path(), false)?;
+        } else if kind.is_file()
+            && !(skip_descriptor
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("torrent")))
+        {
+            bytes += entry.metadata()?.len();
+        }
+    }
+    Ok(bytes)
+}
+
 fn readable(raw: &str) -> String {
+    // A connection attempt has no useful byte count. In particular, a failed
+    // DNS lookup or an HTTP error must not overwrite a resumable snapshot.
+    if raw
+        .split_ascii_whitespace()
+        .nth(1)
+        .is_some_and(|n| n.starts_with("0B/0B"))
+    {
+        return String::new();
+    }
+    if raw.contains(" SEED(") {
+        return "Finishing".to_owned();
+    }
     let mut fields = Vec::new();
     for token in raw
         .trim_matches(['[', ']'])
@@ -299,4 +372,34 @@ fn readable(raw: &str) -> String {
         }
     }
     fields.join("  ·  ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_distinguishes_transfer_and_torrent_shutdown() {
+        assert_eq!(
+            readable("[#abc123 7MiB/14MiB(50%) CN:4 SD:3 DL:2MiB UL:3KiB ETA:3s]"),
+            "7MiB/14MiB  (50%)  ·  4 lanes  ·  2MiB/s  ·  3s left"
+        );
+        assert_eq!(readable("[#abc123 0B/0B CN:1 DL:0B]"), "");
+        assert_eq!(readable("[#abc123 SEED(0.0) CN:0 SD:0]"), "Finishing");
+    }
+
+    #[test]
+    fn size_skips_torrent_descriptor_and_counts_nested_files() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("mydl-size-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        fs::create_dir(root.join("album"))?;
+        fs::write(root.join("job.torrent"), b"descriptor")?;
+        fs::write(root.join("album/one"), b"123")?;
+        fs::write(root.join("album/two"), b"45")?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("album", root.join("link"))?;
+        assert_eq!(payload_size(&root, true)?, 5);
+        assert_eq!(payload_size(&root, false)?, 15);
+        fs::remove_dir_all(root)
+    }
 }

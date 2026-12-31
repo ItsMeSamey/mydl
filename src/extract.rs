@@ -53,7 +53,9 @@ impl Budget {
         let n = io::copy(&mut source.take(self.bytes + 1), &mut out)?;
         self.bytes = self.bytes.checked_sub(n).ok_or("archive expansion limit")?;
         out.flush()?;
-        if self.files == 1 || self.files.is_multiple_of(100) {
+        if self.files == 1 {
+            report("Extracted 1 file")
+        } else if self.files.is_multiple_of(100) {
             report(&format!("Extracted {} files", self.files))
         }
         Ok(())

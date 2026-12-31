@@ -1,49 +1,99 @@
 #include <QProcess>
 #include <deck.hpp>
+#include <smallthingz/desktop_ui.hpp>
 using namespace mydl;
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
   QCoreApplication::setOrganizationName("SmallThingz");
   QCoreApplication::setApplicationName("mydl");
+  smallthingz::DesktopUi ui(app);
+  app.setDesktopFileName("mydl");
+  app.setWindowIcon(QIcon(":/mydl.svg"));
   QSettings db;
   const auto base =
       QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) +
       "/mydl";
   QDir().mkpath(base);
   Deck deck;
+  auto laneIndex = deck.lanes->findData(db.value("connections", 4).toInt());
+  if (laneIndex >= 0)
+    deck.lanes->setCurrentIndex(laneIndex);
+  deck.limit->setValue(db.value("speedLimit", 0).toInt());
+  deck.unpack->setChecked(db.value("extract", false).toBool());
+  QObject::connect(deck.lanes, &QComboBox::currentIndexChanged, &deck, [&] {
+    db.setValue("connections", deck.lanes->currentData());
+  });
+  QObject::connect(deck.limit, &QSpinBox::valueChanged, &deck,
+                   [&](int n) { db.setValue("speedLimit", n); });
+  QObject::connect(deck.unpack, &QCheckBox::toggled, &deck,
+                   [&](bool on) { db.setValue("extract", on); });
+
   auto show = [](QString path) {
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
   };
-  QObject::connect(deck.downloads, &QPushButton::clicked,
+  QObject::connect(deck.downloads, &QAbstractButton::clicked,
                    [&]() { show(base); });
   QHash<QString, QProcess *> running;
   auto add = [&](QString id, bool fresh) {
     auto link = db.value(id + "/url").toString();
     auto dir = base + "/" + id;
-    auto item =
-        deck.add(link.startsWith("magnet:")        ? "Magnet transfer"
-                 : QUrl(link).fileName().isEmpty() ? QUrl(link).host()
-                                                   : QUrl(link).fileName());
+    const QUrl url(link);
+    const bool magnet = url.scheme() == "magnet";
+    auto title = magnet
+                     ? QUrlQuery(url).queryItemValue("dn", QUrl::FullyDecoded)
+                     : url.fileName();
+    if (title.isEmpty())
+      title = magnet ? "Magnet transfer" : url.host();
+    auto item = deck.add(title,
+                         magnet              ? "BitTorrent"
+                         : url.isLocalFile() ? "Local torrent"
+                                             : url.host(),
+                         link);
+    auto snapshot = [dir](bool complete) {
+      QFile f(dir + (complete ? "/done" : "/snapshot"));
+      if (!f.open(QIODevice::ReadOnly))
+        return QString();
+      auto raw = QString::fromUtf8(f.read(128)).trimmed();
+      return complete && !raw.isEmpty()
+                 ? QLocale().formattedDataSize(raw.toLongLong(), 1)
+                 : raw;
+    };
     auto done = [dir] { return QFile::exists(dir + "/done"); };
-    item->updateState(done() ? "Complete" : "Paused",
-                      done() ? "Clear" : "Resume");
-    QObject::connect(item->folder, &QPushButton::clicked,
+    bool complete = done();
+    auto failure = db.value(id + "/error").toString();
+    item->updateState(complete            ? "Complete"
+                      : failure.isEmpty() ? "Paused"
+                                          : failure,
+                      complete ? "Clear" : "Resume", snapshot(complete));
+    item->dismiss = [&, id, item] {
+      if (!running.contains(id)) {
+        db.remove(id);
+        deck.remove(item);
+      }
+    };
+    QObject::connect(item->folder, &QAbstractButton::clicked,
                      [=]() { show(dir + "/payload"); });
     QObject::connect(
-        item->action, &QPushButton::clicked, &deck,
-        [&, item, id, dir, done, link]() {
+        item->action, &QAbstractButton::clicked, &deck,
+        [&, item, id, dir, done, link, snapshot]() {
           if (running.contains(id)) {
             QFile f(dir + "/pause");
-            (void)f.open(QIODevice::WriteOnly);
+            if (f.open(QIODevice::WriteOnly))
+              item->pausing();
             return;
           }
           if (done()) {
-            db.remove(id);
-            deck.remove(item);
+            auto dismiss = item->dismiss;
+            dismiss();
             return;
           }
-          QDir().mkpath(dir);
-          QFile::remove(dir + "/pause");
+          if (!QDir().mkpath(dir) || (QFile::exists(dir + "/pause") &&
+                                      !QFile::remove(dir + "/pause"))) {
+            item->updateState("Stopped · cannot write download folder",
+                              "Resume");
+            return;
+          }
+          db.remove(id + "/error");
           auto p = new QProcess(&app);
           running.insert(id, p);
           p->setWorkingDirectory(dir);
@@ -70,14 +120,19 @@ int main(int argc, char **argv) {
                   item->updateState(msg, "Pause");
                 }
               });
-          auto finish = [&, id, p, item, done]() {
+          auto finish = [&, id, p, item, done, dir, snapshot]() {
             running.remove(id);
             p->deleteLater();
-            item->updateState(done() ? "Complete"
-                              : item->detail->text().startsWith("Stopped")
-                                  ? item->detail->text()
-                                  : "Stopped",
-                              done() ? "Clear" : "Resume");
+            bool complete = done();
+            bool paused = QFile::exists(dir + "/pause");
+            item->updateState(
+                complete                              ? "Complete"
+                : paused                              ? "Paused"
+                : item->message.startsWith("Stopped") ? item->message
+                                                      : "Stopped",
+                complete ? "Clear" : "Resume", snapshot(complete));
+            if (!complete && !paused)
+              db.setValue(id + "/error", item->message);
           };
           QObject::connect(p, &QProcess::finished, p,
                            [finish](int, QProcess::ExitStatus) { finish(); });
@@ -91,27 +146,37 @@ int main(int argc, char **argv) {
     if (fresh)
       item->action->click();
   };
-  for (auto id : db.childGroups())
+  auto ids = db.childGroups();
+  std::stable_sort(ids.begin(), ids.end(),
+                   [&](const QString &a, const QString &b) {
+                     return db.value(a + "/created").toLongLong() <
+                            db.value(b + "/created").toLongLong();
+                   });
+  for (auto id : ids)
     if (QUuid(id).isNull() == false)
       add(id, false);
-  QObject::connect(deck.start, &QPushButton::clicked, [&]() {
+  QObject::connect(deck.start, &QAbstractButton::clicked, [&]() {
     auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const auto url = deck.address->text().trimmed();
+    auto url = deck.address->text().trimmed();
+    url.replace(0, url.indexOf(':'), QUrl(url).scheme());
     if (url.startsWith("file:")) {
       auto path = QUrl(url).toLocalFile();
       auto dir = base + "/" + id;
       if (!path.endsWith(".torrent", Qt::CaseInsensitive) ||
           !QFileInfo(path).isFile() || QFileInfo(path).size() > 16777216 ||
           !QDir().mkpath(dir) || !QFile::copy(path, dir + "/source.torrent")) {
-        deck.address->setFocus();
+        deck.error("Cannot import this torrent. Choose a readable .torrent "
+                   "file up to 16 MiB.");
         return;
       }
     }
+    db.setValue(id + "/created", QDateTime::currentMSecsSinceEpoch());
     db.setValue(id + "/url", url);
     db.setValue(id + "/lanes", deck.lanes->currentData());
     db.setValue(id + "/limit", deck.limit->value());
     db.setValue(id + "/unpack", deck.unpack->isChecked());
     db.sync();
+    deck.resetFilter();
     add(id, true);
     deck.address->clear();
   });
