@@ -1,21 +1,102 @@
 QTimer::singleShot(220, &deck, [&] {
   auto url = deck.address->text();
-  deck.grab().save("build/desktop-empty-expanded.png");
+  auto dialog = deck.address->window();
+  if (!dialog->isVisible() || dialog == &deck || !deck.start->isEnabled()) {
+    app.exit(18);
+    return;
+  }
+  dialog->grab().save("build/desktop-empty-expanded.png");
   deck.submitted();
   auto settle = [] {
     QEventLoop transitions;
     QTimer::singleShot(235, &transitions, &QEventLoop::quit);
     transitions.exec();
   };
+  auto button = [&](QString name) -> QToolButton * {
+    for (auto b : deck.findChildren<QToolButton *>())
+      if (b->isVisible() && b->accessibleName() == name)
+        return b;
+    return nullptr;
+  };
+  auto settings = deck.appearance->window();
+  deck.appearance->setCurrentIndex(
+      deck.appearance->findData(int(ThemeMode::Dark)));
   settle();
   deck.grab().save("build/desktop-empty.png");
+  if (!button("Settings") || !button("New download")) {
+    app.exit(19);
+    return;
+  }
+  button("Settings")->click();
+  settle();
+  if (!settings->isVisible() || !deck.limit->isVisible()) {
+    app.exit(20);
+    return;
+  }
+  settings->grab().save("build/desktop-settings.png");
+  deck.appearance->setCurrentIndex(
+      deck.appearance->findData(int(ThemeMode::Light)));
+  deck.limit->setValue(4096);
+  deck.lanes->setCurrentIndex(1);
+  deck.unpack->setChecked(true);
+  settle();
+  if (ui.themeMode() != ThemeMode::Light ||
+      db.value("speedLimit").toInt() != 4096 ||
+      db.value("connections").toInt() != 2 || !db.value("extract").toBool() ||
+      db.value("theme").toInt() != int(ThemeMode::Light)) {
+    app.exit(21);
+    return;
+  }
+  settings->grab().save("build/desktop-settings-light.png");
+  deck.limit->setValue(0);
+  deck.lanes->setCurrentIndex(2);
+  settings->close();
+  button("New download")->click();
+  settle();
+  dialog->grab().save("build/desktop-new-light.png");
+  if (!button("Download settings")) {
+    app.exit(22);
+    return;
+  }
+  deck.prefill("https://example.org/book.zip");
+  button("Download settings")->click();
+  settle();
+  auto overrides = deck.jobLanes->window();
+  if (QApplication::activeModalWidget() != overrides || overrides == settings ||
+      !deck.extracting() || deck.jobLanes->isVisible()) {
+    app.exit(23);
+    return;
+  }
+  deck.jobUnpack->setChecked(false);
+  deck.jobLimit->setValue(1024);
+  deck.jobLanes->setCurrentIndex(3);
+  settle();
+  overrides->grab().save("build/desktop-overrides.png");
+  if (db.value("speedLimit").toInt() != 0 || db.value("connections").toInt() != 4) {
+    app.exit(25);
+    return;
+  }
+  overrides->close();
+  settle();
+  if (QApplication::activeModalWidget() != dialog) {
+    app.exit(24);
+    return;
+  }
+  deck.prefill("https://archive.org/download/sample/collection.zip");
+  settle();
+  dialog->grab().save("build/desktop-input-light.png");
+  deck.appearance->setCurrentIndex(
+      deck.appearance->findData(int(ThemeMode::Dark)));
+  settle();
+  dialog->grab().save("build/desktop-input.png");
+  deck.submitted();
   if (deck.start->isEnabled() || deck.windowIcon().pixmap(32).isNull()) {
     app.exit(6);
     return;
   }
   deck.prefill("file:///tmp/document.txt");
   settle();
-  deck.grab().save("build/desktop-invalid.png");
+  dialog->grab().save("build/desktop-invalid.png");
   if (deck.start->isEnabled()) {
     app.exit(16);
     return;
@@ -139,12 +220,19 @@ QTimer::singleShot(220, &deck, [&] {
     }
     deck.prefill(url);
     settle();
-    deck.grab().save("build/desktop-options.png");
+    deck.address->window()->grab().save("build/desktop-options.png");
+    deck.submitted();
     deck.resize(deck.minimumSize());
     settle();
-    deck.grab().save("build/desktop-narrow-options.png");
+    deck.prefill(url);
+    settle();
+    deck.address->window()->grab().save("build/desktop-narrow-options.png");
     deck.resize(size);
-    deck.unpack->setChecked(true);
+    if (deck.jobLimit->value() != 0 || deck.jobLanes->currentData().toInt() != 4) {
+      app.exit(26);
+      return;
+    }
+    deck.jobUnpack->setChecked(true);
     deck.start->click();
     QTimer::singleShot(1100, &deck,
                        [&] { deck.grab().save("build/desktop.png"); });

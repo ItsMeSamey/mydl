@@ -9,14 +9,57 @@ import android.provider.OpenableColumns;
 import android.os.Bundle;
 import java.util.*;
 import smallthingz.ui.mydl.Deck;
+import smallthingz.ui.mydl.DownloadDefaults;
+import smallthingz.ui.mydl.Preferences;
 
 public final class Main extends Activity implements Deck.Actions {
   private Deck deck;
+  @Override
+  public Preferences preferences() {
+    SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+    return new Preferences(
+        new DownloadDefaults(p.getInt("connections", 4), p.getInt("limit", 0),
+                             p.getBoolean("extract", false)),
+        p.getString("theme", "System"), p.getBoolean("activeFirst", false));
+  }
+  @Override
+  public void applyPreferences(Preferences value) {
+    boolean refreshTheme = !preferences().getAppearance().equals(value.getAppearance());
+    DownloadDefaults defaults = value.getDefaults();
+    getSharedPreferences("settings", MODE_PRIVATE).edit()
+        .putString("theme", value.getAppearance())
+        .putBoolean("activeFirst", value.getActiveFirst())
+        .putInt("connections", defaults.getLanes())
+        .putInt("limit", defaults.getLimit())
+        .putBoolean("extract", defaults.getExtract())
+        .apply();
+    if (refreshTheme)
+      recreate();
+  }
+  @Override
+  public String version() {
+    try {
+      return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+    } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) {
+      return "";
+    }
+  }
+  @Override
+  public boolean openSource() {
+    try {
+      Uri source = Uri.parse("https://github.com/SmallThingz/ui/tree/mydl/apps/applications/mydl");
+      startActivity(new Intent(Intent.ACTION_VIEW, source));
+      return true;
+    } catch (ActivityNotFoundException | SecurityException unavailable) {
+      return false;
+    }
+  }
   private final Map<Uri, String> names = new HashMap<>();
   private final java.util.concurrent.ExecutorService metadata =
       java.util.concurrent.Executors.newSingleThreadExecutor();
   @Override
   protected void onDestroy() {
+    if (deck != null) deck.dispose();
     metadata.shutdownNow();
     super.onDestroy();
   }

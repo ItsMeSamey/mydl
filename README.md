@@ -6,9 +6,15 @@ Rust download supervisor and streaming archive reader for Linux/Qt 6 and Android
 
 Paste an HTTP, HTTPS, FTP, DAV(S) file URL or magnet. Choose 1–16 connections and an optional KiB/s limit. Four connections is the default. Range support, server limits and file size determine the actual parallelism. A connection count of one is useful for metered or constrained networks. Clear removes a completed queue entry and leaves its files in place.
 
-On Android, choose New download, use Share, or choose mydl as the download manager in Control. Review the link and tap Start download. Tap a filename for details and actions. Long-press a row to select several jobs. Search matches a filename or source. Removing completed jobs from the list keeps the files. Files publish through MediaStore under Downloads/mydl. A foreground data-sync service serializes queued jobs. The UI observes progress in memory. After a process restart, resume interrupted jobs manually. Android system timeouts and background restrictions apply.
+On Android, choose New download, use Share, or choose mydl as the download manager in Control. Review the filename and host, then tap Download. Tap a filename for details and actions. Long-press a row to select several jobs. Search matches a filename or source. Removing completed jobs from the list keeps the files. Files publish through MediaStore under Downloads/mydl. A foreground data-sync service serializes queued jobs. The UI observes progress in memory. After a process restart, resume interrupted jobs manually. Android system timeouts and background restrictions apply.
 
-On Linux, run `target/release/mydl-desktop`. Ctrl+L opens the download form. Ctrl+F searches the queue. Use Ctrl or Shift to select multiple rows. Batch actions apply to the selection or, without one, the current filtered view. Enter starts a job. Show files opens its payload folder in Downloads/mydl. Keep the Rust executable beside the desktop executable. Local torrent paths, file URLs and magnet links can be passed on the command line. After a desktop build, run `bash scripts/install-desktop.sh` to install both executables, the launcher and the gradient icon under `~/.local`. Keep the same UI_DIR setting for both steps.
+On Linux, run `target/release/mydl-desktop`. Ctrl+L opens New download. Ctrl+, opens Settings. Ctrl+F searches the queue. Use Ctrl or Shift to select multiple rows. Batch actions apply to the selection or, without one, the current filtered view. Enter starts a job. Show files opens its payload folder in Downloads/mydl. Keep the Rust executable beside the desktop executable. Local torrent paths, file URLs and magnet links can be passed on the command line. After a desktop build, run `bash scripts/install-desktop.sh` to install both executables, the launcher and the gradient icon under `~/.local`. Keep the same UI_DIR setting for both steps.
+
+## Settings and per-download options
+
+On Android the folder opens Downloads, the centered mydl icon opens About, and the gear opens Settings. Use the checkmark to apply changes or Back to discard them. Active downloads first groups running and queued jobs above the rest. In New download, tap Options to override the connection count, speed limit or archive extraction for that job.
+
+On Linux, the toolbar gear saves defaults immediately. The gear inside New download opens This download. Changes there expire when the dialog closes. Both platforms support system, light and dark appearance. Changing defaults leaves existing jobs alone.
 
 ## Transfer behavior
 

@@ -15,6 +15,19 @@ int main(int argc, char **argv) {
       "/mydl";
   QDir().mkpath(base);
   Deck deck;
+  auto themeIndex = deck.appearance->findData(
+      db.value("theme", int(ThemeMode::System)).toInt());
+  if (themeIndex >= 0)
+    deck.appearance->setCurrentIndex(themeIndex);
+  auto applyTheme = [&] {
+    ui.setThemeMode(ThemeMode(deck.appearance->currentData().toInt()));
+  };
+  applyTheme();
+  QObject::connect(deck.appearance, &QComboBox::currentIndexChanged, &deck,
+                   [&] {
+                     db.setValue("theme", deck.appearance->currentData());
+                     applyTheme();
+                   });
   auto laneIndex = deck.lanes->findData(db.value("connections", 4).toInt());
   if (laneIndex >= 0)
     deck.lanes->setCurrentIndex(laneIndex);
@@ -172,9 +185,9 @@ int main(int argc, char **argv) {
     }
     db.setValue(id + "/created", QDateTime::currentMSecsSinceEpoch());
     db.setValue(id + "/url", url);
-    db.setValue(id + "/lanes", deck.lanes->currentData());
-    db.setValue(id + "/limit", deck.limit->value());
-    db.setValue(id + "/unpack", deck.unpack->isChecked());
+    db.setValue(id + "/lanes", deck.extracting() ? 1 : deck.jobLanes->currentData().toInt());
+    db.setValue(id + "/limit", deck.jobLimit->value());
+    db.setValue(id + "/unpack", deck.extracting());
     db.sync();
     deck.resetFilter();
     add(id, true);
@@ -185,7 +198,7 @@ int main(int argc, char **argv) {
     if (QFileInfo(v).isFile())
       v = QUrl::fromLocalFile(QFileInfo(v).absoluteFilePath())
               .toString(QUrl::FullyEncoded);
-    deck.prefill(v);
+    QTimer::singleShot(0, &deck, [&deck, v] { deck.prefill(v); });
   }
   deck.show();
 #ifdef MYDL_SMOKE
