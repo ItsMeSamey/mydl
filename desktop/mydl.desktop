@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=mydl
+GenericName=Download Manager
+Exec=mydl-desktop %u
+Icon=folder-download
+Terminal=false
+Categories=Network;FileTransfer;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
