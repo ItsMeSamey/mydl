@@ -178,14 +178,14 @@ int main(int argc, char **argv) {
     db.sync();
     deck.resetFilter();
     add(id, true);
-    deck.address->clear();
+    deck.submitted();
   });
   if (argc > 1) {
     auto v = QString::fromLocal8Bit(argv[1]);
     if (QFileInfo(v).isFile())
       v = QUrl::fromLocalFile(QFileInfo(v).absoluteFilePath())
               .toString(QUrl::FullyEncoded);
-    deck.address->setText(v);
+    deck.prefill(v);
   }
   deck.show();
 #ifdef MYDL_SMOKE

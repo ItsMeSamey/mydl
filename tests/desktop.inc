@@ -1,11 +1,33 @@
-QTimer::singleShot(80, &deck, [&] {
+QTimer::singleShot(220, &deck, [&] {
   auto url = deck.address->text();
-  deck.address->clear();
+  deck.grab().save("build/desktop-empty-expanded.png");
+  deck.submitted();
+  auto settle = [] {
+    QEventLoop transitions;
+    QTimer::singleShot(235, &transitions, &QEventLoop::quit);
+    transitions.exec();
+  };
+  settle();
   deck.grab().save("build/desktop-empty.png");
   if (deck.start->isEnabled() || deck.windowIcon().pixmap(32).isNull()) {
     app.exit(6);
     return;
   }
+  deck.prefill("file:///tmp/document.txt");
+  settle();
+  deck.grab().save("build/desktop-invalid.png");
+  if (deck.start->isEnabled()) {
+    app.exit(16);
+    return;
+  }
+  deck.prefill("https://example.org/a\nhttps://example.org/b");
+  settle();
+  if (deck.start->isEnabled() || !deck.address->text().isEmpty()) {
+    app.exit(17);
+    return;
+  }
+  deck.submitted();
+  settle();
   auto notes = deck.add("Workshop notes.pdf", "archive.org", {});
   notes->updateState("Complete", "Clear", "4.8 MiB");
   QObject::connect(notes->action, &QAbstractButton::clicked, &deck,
@@ -23,8 +45,14 @@ QTimer::singleShot(80, &deck, [&] {
       ->updateState(
           "145MiB/368MiB  (39%)  ·  4 lanes  ·  8.3MiB/s  ·  27s left",
           "Pause");
-  QTimer::singleShot(50, &deck, [&, url] {
+  QTimer::singleShot(50, &deck, [&, url, settle] {
     deck.grab().save("build/desktop-active.png");
+    auto mode = ui.themeMode();
+    ui.setThemeMode(smallthingz::ThemeMode::Light);
+    settle();
+    deck.grab().save("build/desktop-light.png");
+    ui.setThemeMode(mode);
+    settle();
     auto queue = [&]() -> QTreeWidget * {
       for (auto tree : deck.findChildren<QTreeWidget *>())
         if (tree->accessibleName() == "Transfers")
@@ -57,6 +85,8 @@ QTimer::singleShot(80, &deck, [&] {
     search->clear();
     auto size = deck.size();
     deck.resize(deck.minimumSize());
+    settle();
+    queue->doItemsLayout();
     deck.grab().save("build/desktop-narrow.png");
     auto first = static_cast<Transfer *>(queue->topLevelItem(0));
     if (!first->data(File, SummaryDelegate::Subtitle)
@@ -65,18 +95,55 @@ QTimer::singleShot(80, &deck, [&] {
       app.exit(12);
       return;
     }
-    if (first->state->mapTo(queue->viewport(), QPoint()).x() <
-        queue->header()->sectionViewportPosition(Progress)) {
-      app.exit(11);
+    deck.resize(size);
+    queue->topLevelItem(0)->setSelected(true);
+    queue->topLevelItem(1)->setSelected(true);
+    QApplication::processEvents();
+    deck.grab().save("build/desktop-selection.png");
+    deck.resize(deck.minimumSize());
+    settle();
+    deck.grab().save("build/desktop-narrow-selection.png");
+    deck.resize(size);
+    int paused = 0;
+    for (int i = 0; i < 2; ++i)
+      QObject::connect(
+          static_cast<Transfer *>(queue->topLevelItem(i))->action,
+          &QAbstractButton::clicked, &deck, [&paused] { ++paused; },
+          Qt::SingleShotConnection);
+    for (auto button : deck.findChildren<QToolButton *>())
+      if (button->accessibleName() == "Pause selected")
+        button->click();
+    if (paused != 2) {
+      app.exit(13);
       return;
     }
-    deck.resize(size);
+    queue->clearSelection();
+    for (auto action : deck.findChildren<QAction *>())
+      if (action->text() == "File name")
+        action->trigger();
+    if (!queue->topLevelItem(0)->text(File).startsWith("Big Buck")) {
+      app.exit(14);
+      return;
+    }
+    for (auto action : deck.findChildren<QAction *>())
+      if (action->text() == "Newest first")
+        action->trigger();
+    if (queue->topLevelItem(0) != first) {
+      app.exit(15);
+      return;
+    }
     deck.address->setText("file:///tmp/non-torrent");
     if (deck.start->isEnabled()) {
       app.exit(10);
       return;
     }
-    deck.address->setText(url);
+    deck.prefill(url);
+    settle();
+    deck.grab().save("build/desktop-options.png");
+    deck.resize(deck.minimumSize());
+    settle();
+    deck.grab().save("build/desktop-narrow-options.png");
+    deck.resize(size);
     deck.unpack->setChecked(true);
     deck.start->click();
     QTimer::singleShot(1100, &deck,

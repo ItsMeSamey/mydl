@@ -3,12 +3,108 @@ package app.smallthingz.mydl;
 import android.app.*;
 import android.content.*;
 import android.net.Uri;
+import android.database.Cursor;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.os.Bundle;
 import java.util.*;
 import smallthingz.ui.mydl.Deck;
 
 public final class Main extends Activity implements Deck.Actions {
   private Deck deck;
+  private final Map<Uri, String> names = new HashMap<>();
+  private final java.util.concurrent.ExecutorService metadata =
+      java.util.concurrent.Executors.newSingleThreadExecutor();
+  @Override
+  protected void onDestroy() {
+    metadata.shutdownNow();
+    super.onDestroy();
+  }
+  private String displayName(Uri uri) {
+    if (names.containsKey(uri))
+      return names.get(uri);
+    if ("magnet".equals(uri.getScheme())) {
+      String params = uri.getEncodedSchemeSpecificPart();
+      String name = params != null && params.startsWith("?")
+          ? new Uri.Builder().encodedQuery(params.substring(1)).build().getQueryParameter("dn")
+          : null;
+      names.put(uri, safeName(name, "Magnet transfer"));
+      return names.get(uri);
+    }
+    if (!"content".equals(uri.getScheme())) {
+      names.put(uri, safeName(uri.getLastPathSegment(), uri.getHost()));
+    } else {
+      names.put(uri, "Local torrent");
+      metadata.execute(() -> {
+        try (Cursor result = getContentResolver().query(uri,
+                 new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+          if (result != null && result.moveToFirst()) {
+            String name = safeName(result.getString(0), "Local torrent");
+            runOnUiThread(() -> {
+              names.put(uri, name);
+              if (!isDestroyed() && !isFinishing())
+                render();
+            });
+          }
+        } catch (RuntimeException unavailable) {
+          // The provider can revoke access once a torrent has been imported.
+        }
+      });
+    }
+    return names.get(uri);
+  }
+  private final Map<Uri, String> paths = new HashMap<>();
+  private String publishedPath(String id) {
+    String saved = store.getString("published" + id, null);
+    if (saved == null)
+      return "";
+    Uri uri = Uri.parse(saved);
+    if (!paths.containsKey(uri)) {
+      paths.put(uri, "");
+      metadata.execute(() -> {
+        try (Cursor result = getContentResolver().query(uri, new String[]{
+            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+            OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+          if (result != null && result.moveToFirst()) {
+            String path = safeName(result.getString(0), "") + safeName(result.getString(1), "");
+            runOnUiThread(() -> {
+              paths.put(uri, path);
+              if (!isDestroyed() && !isFinishing())
+                render();
+            });
+          }
+        } catch (RuntimeException unavailable) {
+          // A file may have been moved or removed outside the app.
+        }
+      });
+    }
+    return paths.get(uri);
+  }
+  private String safeName(String name, String fallback) {
+    if (name == null)
+      return fallback;
+    name = name.replaceAll("[\\p{Cc}\\p{Cf}]", "").trim();
+    return name.isEmpty() ? fallback : name.substring(0, Math.min(name.length(), 512));
+  }
+  @Override
+  public void onBackPressed() {
+    if (!deck.back())
+      super.onBackPressed();
+  }
+  @Override
+  public void handleBack(boolean enabled) {
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+      if (enabled && backCallback == null) {
+        backCallback = deck::back;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+      } else if (!enabled && backCallback != null) {
+        getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
+        backCallback = null;
+      }
+    }
+  }
+  private android.window.OnBackInvokedCallback backCallback;
   private SharedPreferences store;
   private final SharedPreferences.OnSharedPreferenceChangeListener refresh =
       (s, k) -> {
@@ -84,7 +180,67 @@ public final class Main extends Activity implements Deck.Actions {
     store.unregisterOnSharedPreferenceChangeListener(refresh);
     super.onStop();
   }
+  @Override
+  public void torrent() {
+    Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/x-bittorrent");
+    try {
+      startActivityForResult(picker, 1);
+    } catch (ActivityNotFoundException unavailable) {
+      deck.torrentUnavailable();
+    }
+  }
+  @Override
+  protected void onActivityResult(int code, int result, Intent data) {
+    super.onActivityResult(code, result, data);
+    if (code != 1 || result != RESULT_OK || data == null ||
+        !"content".equals(data.getScheme()))
+      return;
+    setIntent(new Intent(Intent.ACTION_VIEW)
+                  .setDataAndType(data.getData(), "application/x-bittorrent"));
+    deck.link(data.getDataString());
+  }
+  @Override
+  public void shareFile(String id) {
+    String saved = store.getString("published" + id, null);
+    if (saved == null)
+      return;
+    Uri file = Uri.parse(saved);
+    try {
+      String mime = getContentResolver().getType(file);
+      if (mime != null) {
+        Intent share = new Intent(Intent.ACTION_SEND)
+                           .setType(mime)
+                           .putExtra(Intent.EXTRA_STREAM, file)
+                           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        share.setClipData(ClipData.newRawUri("Download", file));
+        startActivity(Intent.createChooser(share, null));
+        return;
+      }
+    } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException unavailable) {
+      // The download may have been moved since publication.
+    }
+    folder();
+  }
+  @Override
+  public void copyLink(String id) {
+    String link = store.getString(id, null);
+    if (link != null && !link.startsWith("content://"))
+      getSystemService(ClipboardManager.class)
+          .setPrimaryClip(ClipData.newPlainText("Download link", link));
+  }
+  @Override
   public void folder() {
+    Uri directory = DocumentsContract.buildDocumentUri(
+        "com.android.externalstorage.documents", "primary:Download/mydl");
+    try {
+      startActivity(new Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(directory, DocumentsContract.Document.MIME_TYPE_DIR));
+      return;
+    } catch (ActivityNotFoundException | SecurityException unavailable) {
+      // Some system file managers only support the Downloads root.
+    }
     try {
       startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
     } catch (ActivityNotFoundException unavailable) {
@@ -121,13 +277,7 @@ public final class Main extends Activity implements Deck.Actions {
     Collections.sort(ids, Collections.reverseOrder());
     for (String id : ids) {
       Uri uri = Uri.parse(store.getString(id, ""));
-      String title = "magnet".equals(uri.getScheme())
-                         ? "Magnet transfer"
-                         : uri.getLastPathSegment();
-      if ("content".equals(uri.getScheme()))
-        title = "Local torrent";
-      if (title == null || title.isEmpty())
-        title = uri.getHost();
+      String title = displayName(uri);
       boolean active = Transfers.pending.contains(id);
       String state = Transfers.live.getOrDefault(
           id, store.getString("state" + id, "Paused"));
@@ -142,9 +292,12 @@ public final class Main extends Activity implements Deck.Actions {
           : active ? (state.equals("Saving") || state.equals("Pausing")
                           ? Deck.Action.Wait : Deck.Action.Pause)
           : failed ? Deck.Action.Retry : Deck.Action.Resume;
-      jobs.add(new Deck.Job(id, title == null ? "Download" : title, source, state,
+      jobs.add(new Deck.Job(id, title == null ? "Download" : title, source, !"content".equals(uri.getScheme()), state,
                             active ? "" : Transfers.detail(store, id), action,
-                            done && Transfers.canOpen(store, id), () -> {
+                            done && Transfers.canOpen(store, id),
+                            store.getInt("lanes" + id, 4), store.getInt("cap" + id, 0),
+                            store.getBoolean("unpack" + id, false),
+                            done ? publishedPath(id) : "", () -> {
         if (active)
           Transfers.pause(this, id);
         else if (!done)
