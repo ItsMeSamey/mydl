@@ -8,7 +8,7 @@ Paste an HTTP, HTTPS, FTP, DAV(S) file URL or magnet. New download keeps the URL
 
 On Android, choose New download, use Share, or choose mydl as the download manager in Control. Tap a filename for details and actions. Long-press a row to select several jobs. Search matches a filename or source. Removing completed jobs from the list keeps the files. Files publish through MediaStore under Downloads/mydl. A foreground data-sync service serializes queued jobs. The UI observes progress in memory. After a process restart, resume interrupted jobs manually. Android system timeouts and background restrictions apply.
 
-On Linux, run `target/release/mydl-desktop`. Ctrl+L opens New download. Ctrl+, opens Settings. Ctrl+F searches the queue. Use Ctrl or Shift to select multiple rows. Batch actions apply to the selection or, without one, the current filtered view. Enter starts a job. Show files opens its payload folder in Downloads/mydl. Keep the Rust executable beside the desktop executable. Direct links, local torrent paths, file URLs and magnet links can be passed on the command line. After a desktop build, run `bash scripts/install-desktop.sh` to install both executables, the launcher and the gradient icon under `~/.local`. Keep the same UI_DIR setting for both steps.
+On Linux, run `target/release/mydl-desktop`. Ctrl+L opens New download. Ctrl+, opens Settings. Ctrl+F searches the queue. Use Ctrl or Shift to select multiple rows. Batch actions apply to the selection or, without one, the current filtered view. Enter starts a job. Show files opens its payload folder in Downloads/mydl. Keep the Rust executable beside the desktop executable. Direct links, local torrent paths, file URLs and magnet links can be passed on the command line. After a desktop build, run `bash scripts/install-desktop.sh` to install both executables, the launcher and the gradient icon under `/usr` (set `PREFIX="$HOME/.local"` for a user install). Keep the same UI_DIR setting for both steps.
 
 ## Settings
 
@@ -30,9 +30,9 @@ On Linux, the toolbar gear saves defaults immediately. Both platforms support sy
 
 Use a Linux x86-64 host, current stable Rust, C++20, pkg-config, Qt 6 Widgets and Network, Qt resource compiler, Qt SVG plugin, Python 3, Git and aria2. `./build.sh desktop` produces the desktop frontend and Rust executable. Set UI_DIR to an existing checkout at the pinned revision for offline UI builds.
 
-For Android install Rust target aarch64-linux-android, JDK 21, Android SDK platform android-37.0, build tools 37.0.0 and NDK 29. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Native compilation also needs curl, tar, perl, make, Python 3 and pkg-config. `./build.sh android` builds pinned aria2 and OpenSSL sources, then uses the Gradle wrapper and R8 to package the shared UI and native binaries into build/mydl.apk using the local Android debug keystore. Use an existing ~/.android/debug.keystore. This default APK is for testing. Set MYDL_KEYSTORE to a release keystore path for interactive signing. Android updates require the original signing identity.
+For Android install Rust target aarch64-linux-android, JDK 21, Android SDK platform android-37.0, build tools 37.0.0 and NDK 29. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Native compilation also needs curl, tar, perl, make, Python 3 and pkg-config. `./build.sh android` builds pinned aria2 and OpenSSL sources, then uses the Gradle wrapper and R8 to package the shared UI and native binaries into build/mydl.apk using `~/.gradle/release.env` and its configured store (default `~/.gradle/release.key`). Without that file, set `MYDL_KEYSTORE` for interactive signing or use the default test key at `~/.android/debug.keystore`. Android updates require the original signing identity.
 
-Debug builds use the separate application ID `app.smallthingz.mydl.debug` so device testing keeps release data isolated.
+Debug builds use the separate application ID `app.itsmesamey.mydl.debug` so device testing keeps release data isolated.
 
 Run the following from the project root after a desktop build with Python 3 and zstd installed.
 

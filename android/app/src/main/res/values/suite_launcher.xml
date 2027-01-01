@@ -1,0 +1,3 @@
+<resources>
+    <color name="suite_launcher_accent">@color/reverb_brand_surface_accent</color>
+</resources>

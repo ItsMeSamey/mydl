@@ -9,8 +9,11 @@ mkdir -p "$libs"
 install -m 755 build/native/libaria.so "$libs/libaria.so"
 install -m 755 target/aarch64-linux-android/release/mydl "$libs/libmydl.so"
 (cd android && ./gradlew "$@" :app:assembleRelease)
-unsigned=android/app/build/outputs/apk/release/app-release-unsigned.apk
-if [[ -n "${MYDL_KEYSTORE:-}" ]]; then
+release=android/app/build/outputs/apk/release
+unsigned=$release/app-release-unsigned.apk
+if [[ -f "$HOME/.gradle/release.env" ]]; then
+    cp "$release/app-release.apk" build/mydl.apk
+elif [[ -n "${MYDL_KEYSTORE:-}" ]]; then
     apksigner sign --ks "$MYDL_KEYSTORE" --out build/mydl.apk "$unsigned"
 else
     echo "Test build · signing with local Android debug key" >&2
