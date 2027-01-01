@@ -10,6 +10,12 @@ On Android, choose New download, use Share, or choose mydl as the download manag
 
 On Linux, run `target/release/mydl-desktop`. Ctrl+L opens New download. Ctrl+, opens Settings. Ctrl+F searches the queue. Use Ctrl or Shift to select multiple rows. Batch actions apply to the selection or, without one, the current filtered view. Enter starts a job. Show files opens its payload folder in Downloads/mydl. Keep the Rust executable beside the desktop executable. Direct links, local torrent paths, file URLs and magnet links can be passed on the command line. After a desktop build, run `bash scripts/install-desktop.sh` to install both executables, the launcher and the gradient icon under `/usr` (set `PREFIX="$HOME/.local"` for a user install). Keep the same UI_DIR setting for both steps.
 
+## Linked downloads
+
+Open **Linked downloads** on Android or **Devices** on Linux. Choose another linked MySync device and send a public HTTP(S) link. MySync receives the full URL, including query parameters. Avoid private links and tokens. Each direction allows one pending request per device pair.
+
+The receiving app checks on open and resume. On Android, choose **Download**, **Later** or **Decline**. On Linux, open **Requests** to review the sender and URL. Choose **Queue paused** and then **Resume** to start, or **Decline**. Use **Refresh** to check again. This feature sends a link only. Each device downloads from the source.
+
 ## Settings
 
 Incoming links start automatically by default. Enable **Ask before downloading** in Settings to review them first. Set the default thread count and archive extraction there too. Submitting the same URL again, ignoring surrounding whitespace, leaves the existing job in place. Clear a completed job to download that URL again.
@@ -28,7 +34,7 @@ On Linux, the toolbar gear saves defaults immediately. Both platforms support sy
 
 ## Build and test
 
-Use a Linux x86-64 host, current stable Rust, C++20, pkg-config, Qt 6 Widgets and Network, Qt resource compiler, Qt SVG plugin, Python 3, Git and aria2. `./build.sh desktop` produces the desktop frontend and Rust executable. Set UI_DIR to an existing checkout at the pinned revision for offline UI builds.
+Use a Linux x86-64 host, current stable Rust, C++20, pkg-config, Qt 6 Widgets and Network, MySync client development files (`pkg-config mysync`) and runtime (`libmysync.so.1`), Qt resource compiler, Qt SVG plugin, Python 3, Git and aria2. `./build.sh desktop` produces the desktop frontend and Rust executable. Set UI_DIR to an existing checkout at the pinned revision for offline UI builds. MySync requires the installed executable at `/usr/bin/mydl-desktop`.
 
 For Android install Rust target aarch64-linux-android, JDK 21, Android SDK platform android-37.0, build tools 37.0.0 and NDK 29. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Native compilation also needs curl, tar, perl, make, Python 3 and pkg-config. `./build.sh android` builds pinned aria2 and OpenSSL sources, then uses the Gradle wrapper and R8 to package the shared UI and native binaries into build/mydl.apk using `~/.gradle/release.env` and its configured store (default `~/.gradle/release.key`). Without that file, set `MYDL_KEYSTORE` for interactive signing or use the default test key at `~/.android/debug.keystore`. Android updates require the original signing identity.
 

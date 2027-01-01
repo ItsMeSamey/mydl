@@ -1,3 +1,4 @@
+#include "devices.hpp"
 #include "metadata.hpp"
 #include <QProcess>
 #include <deck.hpp>
@@ -9,7 +10,7 @@ int main(int argc, char **argv) {
   QCoreApplication::setApplicationName("mydl");
   QCoreApplication::setApplicationVersion("0.1.0");
   smallthingz::DesktopUi ui(app);
-  app.setDesktopFileName("mydl");
+  app.setDesktopFileName("itsmesamey.mydl");
   app.setWindowIcon(QIcon(":/mydl.svg"));
   QSettings db;
   const auto base =
@@ -180,6 +181,15 @@ int main(int argc, char **argv) {
   for (auto id : ids)
     if (QUuid(id).isNull() == false)
       add(id, false);
+  auto devices = new QPushButton("Devices");
+  deck.downloads->parentWidget()->layout()->addWidget(devices);
+  remote::Devices requests(&deck, devices, base, [&](QString id) {
+    db.sync();
+    if (!transfers.contains(id) && db.contains(id + "/url"))
+      add(id, false);
+    if (transfers.contains(id))
+      deck.reveal(transfers.value(id));
+  });
   auto submit = [&](QString url, QString name, int threads, bool manual) {
     url.replace(0, url.indexOf(':'), QUrl(url).scheme());
     QLockFile lock(base + "/.queue.lock");
