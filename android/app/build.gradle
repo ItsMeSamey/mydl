@@ -4,7 +4,7 @@ android {
     compileSdk = 37
     buildToolsVersion = '37.0.0'
     defaultConfig {
-        applicationId 'app.smallthingz.mydl'
+        applicationId 'app.itsmesamey.mydl'
         minSdk = 29
         targetSdk = 37
         versionCode 4
@@ -22,4 +22,5 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
+apply from: rootProject.file('release-signing.gradle')
 dependencies { implementation project(':native-ui') }
