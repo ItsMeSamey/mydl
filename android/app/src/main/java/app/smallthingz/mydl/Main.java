@@ -14,6 +14,7 @@ import smallthingz.ui.mydl.Preferences;
 
 public final class Main extends Activity implements Deck.Actions {
   private Deck deck;
+  private LinkedDownloads linked;
   @Override
   public Preferences preferences() {
     SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
@@ -60,6 +61,7 @@ public final class Main extends Activity implements Deck.Actions {
   @Override
   protected void onDestroy() {
     if (deck != null) deck.dispose();
+    if (linked != null) linked.close();
     metadata.shutdownNow();
     lookups.shutdownNow();
     super.onDestroy();
@@ -161,6 +163,8 @@ public final class Main extends Activity implements Deck.Actions {
     super.onCreate(state);
     store = getSharedPreferences("transfers", 0);
     deck = new Deck(this, this);
+    linked = new LinkedDownloads(this, store, this::start);
+    deck.addView(linked.getButton(), new android.widget.LinearLayout.LayoutParams(-2, -2));
     setContentView(deck);
     if (state == null)
       receive(getIntent());
@@ -210,6 +214,16 @@ public final class Main extends Activity implements Deck.Actions {
       return null;
     ClipData.Item item = clip.getItemAt(0);
     return findLink(item.getUri() == null ? item.getText() : item.getUri().toString());
+  }
+  @Override
+  public void onResume() {
+    super.onResume();
+    linked.resume();
+  }
+  @Override
+  public void onPause() {
+    linked.pause();
+    super.onPause();
   }
   @Override
   public void onStart() {
