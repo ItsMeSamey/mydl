@@ -76,7 +76,7 @@ public:
     auto buttons = new QHBoxLayout;
     layout->addLayout(buttons);
     auto refresh = new QPushButton("Refresh");
-    acceptRequest = new QPushButton("Queue paused");
+    acceptRequest = new QPushButton("Download");
     decline = new QPushButton("Decline");
     for (auto b : {acceptRequest, decline, refresh})
       buttons->addWidget(b);

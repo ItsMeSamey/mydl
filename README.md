@@ -14,7 +14,7 @@ On Linux, run `target/release/mydl-desktop`. Ctrl+L opens New download. Ctrl+, o
 
 Open **Linked downloads** on Android or **Devices** on Linux. Choose another linked MySync device and send a public HTTP(S) link. MySync receives the full URL, including query parameters. Avoid private links and tokens. Each direction allows one pending request per device pair.
 
-The receiving app checks on open and resume. On Android, choose **Download**, **Later** or **Decline**. On Linux, open **Requests** to review the sender and URL. Choose **Queue paused** and then **Resume** to start, or **Decline**. Use **Refresh** to check again. This feature sends a link only. Each device downloads from the source.
+The receiving app checks on open and resume. On Android, choose **Download**, **Later** or **Decline**. On Linux, open **Requests** to review the sender and URL. Choose **Download** to start, or **Decline**. Use **Refresh** to check again. This feature sends a link only. Each device downloads from the source.
 
 ## Settings
 

@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
   remote::Devices requests(&deck, devices, base, [&](QString id) {
     db.sync();
     if (!transfers.contains(id) && db.contains(id + "/url"))
-      add(id, false);
+      add(id, true);
     if (transfers.contains(id))
       deck.reveal(transfers.value(id));
   });

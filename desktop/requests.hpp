@@ -156,7 +156,7 @@ inline State exchange(const QString &base, const State &prior, Action action,
         throw QString("Request changed. Refresh first.");
       if (r.id.isEmpty())
         continue;
-      // Commit the receipt and paused queue entry in one settings sync.
+      // Commit the receipt and queue entry in one settings sync.
       QLockFile lock(base + "/.queue.lock");
       if (!lock.tryLock(500))
         throw QString("Queue busy. Refresh to retry.");
@@ -189,8 +189,10 @@ inline State exchange(const QString &base, const State &prior, Action action,
         db.setValue(key, digest);
         db.sync();
       }
-      if (db.status() != QSettings::NoError)
+      if (db.status() != QSettings::NoError) {
+        s.queued.clear();
         throw QString("Could not save the decision.");
+      }
       lock.unlock();
       box.write("ack." + s.local + '.' + peer, r.id);
       if (deciding)
