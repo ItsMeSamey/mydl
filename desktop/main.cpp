@@ -1,4 +1,5 @@
 #include "devices.hpp"
+#include "history_order.hpp"
 #include "metadata.hpp"
 #include <QProcess>
 #include <deck.hpp>
@@ -185,15 +186,8 @@ int main(int argc, char **argv) {
     if (fresh)
       item->action->click();
   };
-  auto ids = db.childGroups();
-  std::stable_sort(ids.begin(), ids.end(),
-                   [&](const QString &a, const QString &b) {
-                     return db.value(a + "/created").toLongLong() <
-                            db.value(b + "/created").toLongLong();
-                   });
-  for (auto id : ids)
-    if (QUuid(id).isNull() == false)
-      add(id, false);
+  for (const auto &id : startupDownloadIds(db))
+    add(id, false);
   auto devices = new QPushButton("Devices");
   deck.downloads->parentWidget()->layout()->addWidget(devices);
   remote::Devices requests(&deck, devices, base, [&](QString id) {
