@@ -132,39 +132,52 @@ int main(int argc, char **argv) {
             env.remove("UNPACK");
           p->setProcessEnvironment(env);
           item->updateState("Starting", "Pause");
-          QObject::connect(p, &QProcess::started, p, [p, link]() {
+          const auto owns = [&, id, p, item]() {
+            return running.value(id) == p && transfers.value(id) == item;
+          };
+          QObject::connect(p, &QProcess::started, p, [p, link, owns]() {
+            if (!owns()) return;
             p->write(link.startsWith("file:") ? QByteArray("mydl:local.torrent")
                                               : link.toUtf8());
             p->closeWriteChannel();
           });
-          QObject::connect(
-              p, &QProcess::readyReadStandardOutput, p, [p, item]() {
-                while (p->canReadLine()) {
-                  auto msg = QString::fromUtf8(p->readLine()).trimmed();
-                  if (msg.startsWith("[#"))
-                    msg = msg.section(' ', 1).chopped(1);
-                  item->updateState(msg, "Pause");
-                }
-              });
-          auto finish = [&, id, p, item, done, dir, snapshot]() {
+          const auto consume = [p, item, owns]() {
+            while (owns() && p->canReadLine()) {
+              auto msg = QString::fromUtf8(p->readLine()).trimmed();
+              if (msg.startsWith("[#")) msg = msg.section(' ', 1).chopped(1);
+              item->updateState(msg, "Pause");
+            }
+          };
+          QObject::connect(p, &QProcess::readyReadStandardOutput, p, consume);
+          auto finish = [&, id, p, item, done, dir, snapshot, owns, consume]
+                        (int code, QProcess::ExitStatus exit, QString launchError = {}) {
+            if (!owns()) return;
+            consume(); // QProcess still owns final buffered complete lines.
+            if (!owns()) return;
             running.remove(id);
             p->deleteLater();
             bool complete = done();
             bool paused = QFile::exists(dir + "/pause");
-            item->updateState(
-                complete                              ? "Complete"
-                : paused                              ? "Paused"
-                : item->message.startsWith("Stopped") ? item->message
-                                                      : "Stopped",
-                complete ? "Clear" : "Resume", snapshot(complete));
-            if (!complete && !paused)
-              db.setValue(id + "/error", item->message);
+            QString terminal;
+            if (complete) terminal = "Complete";
+            else if (paused) terminal = "Paused";
+            else if (item->message.startsWith("Stopped")) terminal = item->message;
+            else if (!launchError.isEmpty()) terminal = "Stopped · worker could not start: " + launchError;
+            else if (exit == QProcess::CrashExit) terminal = "Stopped · worker crashed";
+            else if (code != 0) terminal = QString("Stopped · worker exited with code %1").arg(code);
+            else terminal = "Stopped · worker exited without completing";
+            // Record the terminal outcome before publishing the row change.
+            // The launch error is produced by QProcess, never by the URL sent on stdin.
+            if (!complete && !paused) db.setValue(id + "/error", terminal);
+            item->updateState(terminal, complete ? "Clear" : "Resume", snapshot(complete));
           };
           QObject::connect(p, &QProcess::finished, p,
-                           [finish](int, QProcess::ExitStatus) { finish(); });
-          QObject::connect(p, &QProcess::errorOccurred, p, [finish](auto e) {
-            if (e == QProcess::FailedToStart)
-              finish();
+                           [finish](int code, QProcess::ExitStatus exit) { finish(code, exit); });
+          QObject::connect(p, &QProcess::errorOccurred, p, [finish,p](auto e) {
+            if (e == QProcess::FailedToStart) {
+              const auto detail=p->errorString().simplified().left(160);
+              finish(-1,QProcess::NormalExit,detail.isEmpty()?QString("Unknown launch error"):detail);
+            }
           });
           p->start(QCoreApplication::applicationDirPath() + "/mydl",
                    QStringList{});
