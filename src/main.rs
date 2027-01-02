@@ -184,10 +184,8 @@ fn run() -> Result<()> {
     if cfg!(target_os = "android") {
         cmd.args(["--enable-dht6=false", "--bt-max-peers=24"]);
     }
-    let stage = Path::new("unpacking");
-    if stage.exists() {
-        fs::remove_dir_all(stage)?
-    }
+    // No pre-existing path is assumed to belong to this job's extractor.
+    let mut stage = None;
     if Path::new("pause").exists() {
         return Err("paused".into());
     }
@@ -239,10 +237,12 @@ fn run() -> Result<()> {
         }
         if let Some(suffix) = ext.filter(|_| fresh && stream.is_none()) {
             if let Ok(file) = File::open(Path::new("payload").join(output.as_ref().unwrap())) {
-                fs::create_dir(stage)?;
+                let owned = Arc::new(extract::Stage::create(Path::new("."))?);
+                let worker_stage = owned.clone();
+                stage = Some(owned);
                 let reader = extract::Growing(file, finished.clone());
                 stream = Some(thread::spawn(move || {
-                    extract::unpack(reader, suffix, stage)
+                    extract::unpack(reader, suffix, worker_stage.path())
                 }));
             }
         }
@@ -263,8 +263,8 @@ fn run() -> Result<()> {
         if !snapshot.is_empty() {
             let _ = fs::write("snapshot", snapshot);
         }
-        if stage.exists() {
-            fs::remove_dir_all(stage)?
+        if let Some(owned) = stage.take() {
+            Arc::try_unwrap(owned).map_err(|_| "extractor still owns stage")?.retire()?;
         }
         if Path::new("pause").exists() {
             return Err("paused".into());
@@ -307,25 +307,37 @@ fn run() -> Result<()> {
     )?;
     if let Some(suffix) = ext {
         let file = || File::open(Path::new("payload").join(output.as_ref().unwrap()));
-        let first = match decoded {
-            Some(r) => r,
+        let (mut owned, first) = match decoded {
+            Some(result) => (Arc::try_unwrap(stage.take().ok_or("missing extraction stage")?)
+                .map_err(|_| "extractor still owns stage")?, result),
             None => {
-                fs::create_dir(stage)?;
-                extract::unpack(file()?, suffix, stage)
+                let owned = extract::Stage::create(Path::new("."))?;
+                let result = extract::unpack(file()?, suffix, owned.path());
+                (owned, result)
             }
         };
-        if let Err(err) = first {
-            fs::remove_dir_all(stage)?;
-            if suffix != "zip" {
-                return Err(err);
+        match first {
+            Ok(proof) => {
+                if suffix == "zip" {
+                    if let Err(error) = extract::validate_streamed_zip(file()?, proof) {
+                        owned.retire()?;
+                        return Err(error);
+                    }
+                }
             }
-            fs::create_dir(stage)?;
-            if let Err(e) = extract::indexed_zip(file()?, stage) {
-                fs::remove_dir_all(stage)?;
-                return Err(e);
+            Err(err) => {
+                owned.retire()?;
+                if suffix != "zip" || !extract::zip_requires_indexed(err.as_ref()) {
+                    return Err(err);
+                }
+                owned = extract::Stage::create(Path::new("."))?;
+                if let Err(e) = extract::indexed_zip(file()?, owned.path()) {
+                    owned.retire()?;
+                    return Err(e);
+                }
             }
         }
-        fs::rename(stage, "payload/extracted")?;
+        owned.publish(Path::new("payload/extracted"))?;
     }
     fs::write("done.tmp", bytes.to_string())?;
     fs::rename("done.tmp", "done")?;
